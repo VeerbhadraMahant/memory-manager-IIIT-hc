@@ -28,6 +28,7 @@ export function ScopePanel({
 }) {
   const [busy, setBusy] = useState(false);
   const [purged, setPurged] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   if (!report) return null;
 
@@ -122,10 +123,13 @@ export function ScopePanel({
             disabled={busy}
             onClick={async () => {
               setBusy(true);
+              setError(null);
               try {
                 const r = await api.purgeEphemeral(report.chat_id);
                 setPurged(r.redacted_turns);
                 onChanged();
+              } catch (e) {
+                setError(e instanceof Error ? e.message : "Could not redact those turns.");
               } finally {
                 setBusy(false);
               }
@@ -137,6 +141,11 @@ export function ScopePanel({
           {purged !== null && (
             <p role="status" className="mt-2 text-body-sm text-ink-invert-muted">
               Redacted <span className="tnum">{purged}</span>.
+            </p>
+          )}
+          {error && (
+            <p role="alert" className="mt-2 text-body-sm text-danger-on-bg">
+              {error}
             </p>
           )}
         </div>

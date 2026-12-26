@@ -171,7 +171,8 @@ function ClaimRow({
 }) {
   const actions = useMemoryActions();
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<ReadonlySet<string>>(new Set());
+  const [error, setError] = useState<string | null>(null);
   const [resolvedAs, setResolvedAs] = useState<AssertionStatus | null>(null);
 
   return (
@@ -207,10 +208,10 @@ function ClaimRow({
         ))}
       </ul>
 
-      {flagged && !done && !claim.overstates && (
+      {flagged && !claim.overstates && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {claim.sources
-            .filter((s) => s.is_stale)
+            .filter((s) => s.is_stale && !done.has(s.id))
             .map((s) => (
               <Button
                 key={s.id}
@@ -219,10 +220,13 @@ function ClaimRow({
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
+                  setError(null);
                   try {
                     await actions.confirm(s.id);
-                    setDone(true);
+                    setDone((prev) => new Set(prev).add(s.id));
                     onConfirmed();
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : "Could not confirm that source.");
                   } finally {
                     setBusy(false);
                   }
@@ -238,7 +242,7 @@ function ClaimRow({
       {/* Overstated claims get the guided choice; the stale-source confirm above stays
           for claims that are only stale. A claim can be both: stating the real status
           also settles it, so the one-click confirm is not offered for overstated claims. */}
-      {flagged && !done && claim.overstates && resolvedAs === null &&
+      {flagged && claim.overstates && resolvedAs === null &&
         claim.sources.map((s) => (
           <StandChoice key={s.id} source={s} onResolved={(st) => {
             setResolvedAs(st);
@@ -255,7 +259,12 @@ function ClaimRow({
         </p>
       )}
 
-      {done && (
+      {error && (
+        <p role="alert" className="mt-1 text-body-sm text-danger-ink">
+          {error}
+        </p>
+      )}
+      {done.size > 0 && (
         <p role="status" className="mt-2 text-body-sm text-ink-muted">
           Confirmed. Ask for the draft again to re-check it.
         </p>

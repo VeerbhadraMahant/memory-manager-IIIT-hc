@@ -70,7 +70,14 @@ export function DeleteChatDialog({
         )}
 
         <DialogFooter>
-          <Button variant="outlineInk" disabled={busy} onClick={onClose}>
+          <Button
+            variant="outlineInk"
+            disabled={busy}
+            onClick={() => {
+              setError(null);
+              onClose();
+            }}
+          >
             Keep it
           </Button>
           <Button
