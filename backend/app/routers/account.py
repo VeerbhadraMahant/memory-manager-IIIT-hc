@@ -38,17 +38,20 @@ def export_my_data(user: User = Depends(current_user), cur=Depends(db_cursor, sc
     out: dict = {}
     queries = {
         "profile": "select id, handle, email, name, created_at from users where id = %(u)s",
-        "blocks": "select name, default_sensitivity, restrictive_rank, is_fallback, private from blocks where user_id = %(u)s order by restrictive_rank",
+        "blocks": "select name, default_sensitivity, restrictive_rank, is_fallback, private, denied_destinations::text[] as denied_destinations from blocks where user_id = %(u)s order by restrictive_rank",
         "chats": "select * from chats where user_id = %(u)s order by created_at",
         "messages": """select m.* from messages m join chats c on c.id = m.chat_id
                        where c.user_id = %(u)s order by m.created_at""",
         "memory_items": """select id, block_id, content, evidence, source_type, status, sensitivity, scope,
                                   confidence, source_message_id, session_chat_id, review_state, needs_review,
-                                  review_reason, created_at, last_confirmed_at, deleted_at
+                                  review_reason, content_origin, abstracted, created_at,
+                                  last_confirmed_at, deleted_at
                            from memory_items where user_id = %(u)s order by created_at""",
         "memory_subnodes": "select * from memory_subnodes where user_id = %(u)s order by created_at",
         "memory_edges": """select e.* from memory_edges e join memory_items mi on mi.id = e.from_item_id
                            where mi.user_id = %(u)s""",
+        "attributions": """select a.* from attributions a join messages m on m.id = a.message_id
+                           join chats c on c.id = m.chat_id where c.user_id = %(u)s""",
         "audit_log": """select a.* from audit_log a
                         where a.memory_item_id in (select id from memory_items where user_id = %(u)s)
                         order by a.created_at""",

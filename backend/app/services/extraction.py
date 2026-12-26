@@ -76,7 +76,9 @@ def resolve_premises(
     return edges, dropped
 
 
-def run_extraction(message_id: str, chat_id: str, user_id: str) -> None:
+def run_extraction(
+    message_id: str, chat_id: str, user_id: str, keep_to_session: bool = False
+) -> None:
     """Extract, classify, and file candidates for one user message."""
     try:
         with pool.connection() as conn, conn.cursor() as cur:
@@ -138,6 +140,8 @@ def run_extraction(message_id: str, chat_id: str, user_id: str) -> None:
                 d.reason = "; ".join([*extra, d.reason])
                 d.needs_review = True
                 d.review_state = ReviewState.pending
+            if keep_to_session:
+                d.scope = Scope.session
             rows.append((c, d, sensitivity))
 
         # One embedding call for the whole turn's candidates rather than one per item.
@@ -145,6 +149,20 @@ def run_extraction(message_id: str, chat_id: str, user_id: str) -> None:
 
         item_ids: list[str | None] = []
         with pool.connection() as conn, conn.cursor() as cur:
+            # The model call above takes seconds, long enough to delete the chat. The
+            # lock makes a concurrent delete wait, so it sees and removes these rows.
+            cur.execute(
+                "select 1 from chats where id = %s and deleted_at is null for share", (chat_id,)
+            )
+            if not cur.fetchone():
+                cur.execute(
+                    "update messages set extraction_status = 'skipped' where id = %s",
+                    (message_id,),
+                )
+                conn.commit()
+                log.info("extraction dropped, chat deleted meanwhile, for %s", message_id)
+                return
+
             # strict=True: a length mismatch here means candidates get dropped without
             # a trace. llm.embed() already guarantees this, and this is the backstop.
             for (c, d, sensitivity), vec in zip(rows, vectors, strict=True):

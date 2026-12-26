@@ -151,6 +151,7 @@ def list_items(
     q: str | None = Query(None, description="substring match on content"),
     include_deleted: bool = False,
     limit: int = Query(200, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
 ):
     """Backs the P4 list view. Filters compose; all are optional."""
     where = ["mi.user_id = %s"]
@@ -178,9 +179,11 @@ def list_items(
         where.append("mi.content ilike %s")
         params.append(f"%{q}%")
 
-    params.append(limit)
+    params += [limit, offset]
     cur.execute(
-        f"{ITEM_SELECT} where {' and '.join(where)} order by mi.created_at desc limit %s",
+        f"{ITEM_SELECT} where {' and '.join(where)} "
+        # id breaks ties: rows from one turn share created_at, and paging needs a total order.
+        "order by mi.created_at desc, mi.id limit %s offset %s",
         params,
     )
     return cur.fetchall()
@@ -338,10 +341,12 @@ def reject_item(item_id: UUID, user: User = Depends(current_user), cur=Depends(d
     """
     _load(cur, item_id, user.id)
     cur.execute(
-        "update memory_items set review_state = 'rejected', deleted_at = now() where id = %s",
+        "update memory_items set review_state = 'rejected', deleted_at = now(), embedding = null"
+        " where id = %s",
         (item_id,),
     )
     _audit(cur, item_id, "rejected")
+    return_unsupported_to_review(cur, item_id, user.id)
     cur.connection.commit()
     cur.execute(f"{ITEM_SELECT} where mi.id = %s", (item_id,))
     return cur.fetchone()
@@ -640,6 +645,26 @@ def item_graph(item_id: UUID, user: User = Depends(current_user), cur=Depends(db
     )
 
 
+def return_unsupported_to_review(cur, item_id: UUID, user_id: str) -> None:
+    """Send inferences that rested only on `item_id` back to review.
+
+    For the paths that drop a memory without showing a deletion preview. Pending items
+    are not retrieved, so the inference stops shaping answers, but it is not deleted:
+    the user was never shown that it depended on this.
+    """
+    cascade, _ = _cascade(cur, item_id)
+    cur.execute(
+        """update memory_items
+              set review_state = 'pending', needs_review = true,
+                  review_reason = 'you dropped the memory this was inferred from'
+            where id = any(%s) and user_id = %s and deleted_at is null
+        returning id""",
+        (cascade.cascade_delete, user_id),
+    )
+    for dep in cur.fetchall():
+        _audit(cur, dep["id"], "flagged_for_review", {"because_dropped": str(item_id)})
+
+
 @router.delete("/items/{item_id}", response_model=CascadePreview)
 def delete_item(item_id: UUID, user: User = Depends(current_user), cur=Depends(db_cursor, scope="function")):
     """Tombstone an item and everything that exists only because of it.
@@ -660,7 +685,7 @@ def delete_item(item_id: UUID, user: User = Depends(current_user), cur=Depends(d
 
     doomed = [item_id, *cascade.cascade_delete]
     cur.execute(
-        "update memory_items set deleted_at = now() where id = any(%s) and user_id = %s and deleted_at is null",
+        "update memory_items set deleted_at = now(), embedding = null where id = any(%s) and user_id = %s and deleted_at is null",
         (doomed, user.id),
     )
     _audit(cur, item_id, "deleted", {"cascade_delete": [str(i) for i in cascade.cascade_delete]})

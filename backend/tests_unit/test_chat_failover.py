@@ -68,3 +68,13 @@ def test_transport_errors_also_fail_over(providers, monkeypatch):
 
     monkeypatch.setattr(llm, "_chat_once", once)
     assert llm.chat_response([], [], "gemini", failover=True)[1] == "groq"
+
+
+def test_a_blank_reply_is_a_failure_not_an_answer(providers, monkeypatch):
+    def once(history, memory_items, chosen):
+        return ("" if chosen == "gemini" else "hi"), chosen, "m", "half a thought"
+
+    monkeypatch.setattr(llm, "_chat_once", once)
+    assert llm.chat_response([], [], "gemini", failover=True)[:2] == ("hi", "groq")
+    with pytest.raises(llm.LLMError, match="empty"):
+        llm.chat_response([], [], "gemini")

@@ -32,7 +32,7 @@ from app.models import (
     VerifiedDraft,
 )
 from app.ratelimit import general_limit, llm_limit
-from app.routers.memory import ITEM_SELECT, _audit
+from app.routers.memory import ITEM_SELECT, _audit, return_unsupported_to_review
 from app.services import llm
 from app.services.classify import check_claim, influence
 from app.services.extraction import run_extraction
@@ -118,9 +118,12 @@ def delete_chat(chat_id: UUID, user: User = Depends(current_user), cur=Depends(d
     """
     _assert_chat(cur, chat_id, user.id)
 
+    # First, so it waits for an extraction that is writing (run_extraction locks this row)
+    # and the statements below see whatever that extraction stored.
+    cur.execute("update chats set deleted_at = now() where id = %s", (chat_id,))
     cur.execute(
         """update memory_items
-              set deleted_at = now()
+              set deleted_at = now(), embedding = null
             where user_id = %s and session_chat_id = %s and deleted_at is null
         returning id""",
         (user.id, chat_id),
@@ -140,7 +143,6 @@ def delete_chat(chat_id: UUID, user: User = Depends(current_user), cur=Depends(d
     )
     kept = cur.fetchone()["n"]
 
-    cur.execute("update chats set deleted_at = now() where id = %s", (chat_id,))
     cur.connection.commit()
 
     return ChatDeleted(
@@ -270,7 +272,9 @@ def chat_turn(
         _record_attributions(cur, assistant_msg["id"], used)
 
     if not ephemeral:
-        background.add_task(run_extraction, str(user_msg["id"]), cid, uid)
+        background.add_task(
+            run_extraction, str(user_msg["id"]), cid, uid, payload.keep_to_session
+        )
 
     return {
         "user_message": user_msg,
@@ -345,7 +349,8 @@ def regenerate(chat_id: UUID, payload: RegenerateRequest, user: User = Depends(c
     """Answer the same turn again, without the memories the user just revoked.
 
     Revoking is a memory-level act, not a display filter: the items are rejected and
-    tombstoned, so they will not come back on the next turn either. Returning the old
+    tombstoned, so they will not come back on the next turn either. Anything inferred only
+    from them goes back to review, or it would keep carrying them in. Returning the old
     and new answers side by side is the point — "here is what I would have said
     without that" is the thing that makes the influence legible.
     """
@@ -381,7 +386,7 @@ def regenerate(chat_id: UUID, payload: RegenerateRequest, user: User = Depends(c
         for item_id in [] if payload.exclude_all else payload.revoke_item_ids:
             cur.execute(
                 """update memory_items
-                   set review_state = 'rejected', deleted_at = now()
+                   set review_state = 'rejected', deleted_at = now(), embedding = null
                    where id = %s and user_id = %s and deleted_at is null
                    returning id, content, status, scope, sensitivity, block_id""",
                 (item_id, user.id),
@@ -394,6 +399,7 @@ def regenerate(chat_id: UUID, payload: RegenerateRequest, user: User = Depends(c
                        values (%s, 'revoked_at_use_time', 'user', %s)""",
                     (item_id, json.dumps({"message_id": str(payload.message_id)})),
                 )
+                return_unsupported_to_review(cur, item_id, user.id)
                 # Attributions on *other* replies stay: those answers were shaped by
                 # this memory, and revoking it now does not change that. Only the
                 # regenerated reply's attributions are replaced, below.
@@ -413,7 +419,7 @@ def regenerate(chat_id: UUID, payload: RegenerateRequest, user: User = Depends(c
             used = retrieve(
                 cur, uid, cid, prompt_row["content"],
                 exclude={str(i) for i in payload.revoke_item_ids}, vec=vec,
-                destination="chat",
+                destination="chat", max_sensitivity="low" if payload.guest else None,
             )
 
     try:
