@@ -150,7 +150,8 @@ export function MemoryList({
       setBulkError(
         `${targets.length - failed} of ${targets.length} went through. The other ${failed} did not change and ${failed === 1 ? "is" : "are"} still selected.`,
       );
-    focusMemoryWorkspace();
+    // The bulk bar went with the selection. After a failure it is still there, focus too.
+    else focusMemoryWorkspace();
   };
 
   const pendingItems = useMemo(
