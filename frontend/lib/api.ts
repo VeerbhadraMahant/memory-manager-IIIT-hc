@@ -449,6 +449,17 @@ export const api = {
     return req<MemoryItem[]>(`/memory/items${qs ? `?${qs}` : ""}`);
   },
 
+  /** Every memory, page by page: the list view promises to be complete. */
+  allItems: async () => {
+    const page = 1000;
+    const all: MemoryItem[] = [];
+    for (;;) {
+      const rows = await api.items({ limit: String(page), offset: String(all.length) });
+      all.push(...rows);
+      if (rows.length < page) return all;
+    }
+  },
+
   /** §12: a memory the user wrote rather than one the extractor proposed. The
    *  route is the pre-existing manual-entry path; nothing new was added
    *  server-side for this. */
@@ -492,12 +503,14 @@ export const api = {
     sessionEphemeral: boolean,
     provider?: string,
     guest = false,
+    keepToSession = false,
   ) =>
     post<TurnResponse>(`/chats/${chatId}/message`, {
       content,
       session_ephemeral: sessionEphemeral,
       provider: provider || undefined,
       guest,
+      keep_to_session: keepToSession,
     }),
 
   candidates: (chatId: string, messageId: string) =>
@@ -510,11 +523,13 @@ export const api = {
     messageId: string,
     revokeItemIds: string[],
     excludeAll = false,
+    guest = false,
   ) =>
     post<RegenerateResponse>(`/chats/${chatId}/regenerate`, {
       message_id: messageId,
       revoke_item_ids: revokeItemIds,
       exclude_all: excludeAll,
+      guest,
     }),
 
   /** On demand only: costs k + repeats model calls for k injected memories. */

@@ -304,3 +304,16 @@ export const worstTier = (findings: PiiFinding[]): PiiTier | null =>
     : findings.length
       ? "sensitive"
       : null;
+
+/**
+ * The scan for a turn about to be sent. Off the record the text still reaches the
+ * model, so the irreversible tier stays on; only the sensitive tier stands down.
+ */
+export function scanForTurn(
+  text: string,
+  ephemeral: boolean,
+  dismissed: ReadonlySet<PiiCategory>,
+): PiiFinding[] {
+  const found = scanForPii(text, dismissed);
+  return ephemeral ? found.filter((f) => f.tier === "irreversible") : found;
+}
