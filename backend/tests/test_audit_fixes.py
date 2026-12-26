@@ -109,6 +109,25 @@ def test_dropping_a_memory_unsettles_what_was_inferred_only_from_it(client, db, 
     assert row(db, both)["review_state"] == "accepted"
 
 
+def test_deleting_a_chat_unsettles_what_was_inferred_only_from_its_memories(client, db):
+    chat, msg = seed_chat_and_message(client)
+    roots = [create_memory(client, msg, content=f"zorvanex premise {n}", scope="session",
+                           session_chat_id=chat["id"]) for n in (1, 2)]
+    elsewhere = create_memory(client, msg, content="quillobar premise")
+    only = create_memory(client, msg, content="zorvanex inference")
+    both = create_memory(client, msg, content="quillobar inference")
+    for r in roots:
+        link(db, r, only)
+    link(db, roots[0], both)
+    link(db, elsewhere, both)
+
+    assert client.delete(f"/chats/{chat['id']}").status_code == 200
+
+    assert all(row(db, r)["deleted_at"] for r in roots)
+    assert row(db, only)["review_state"] == "pending" and row(db, only)["deleted_at"] is None
+    assert row(db, both)["review_state"] == "accepted"
+
+
 def test_revoking_someone_elses_memory_changes_nothing(client, db, llm_calls, auth_on):
     alice, bob = bearer(make_user_token()[0]), bearer(make_user_token()[0])
     _, msg = seed_chat_and_message(client, alice)

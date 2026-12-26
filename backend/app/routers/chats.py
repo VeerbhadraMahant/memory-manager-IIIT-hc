@@ -109,7 +109,8 @@ def delete_chat(chat_id: UUID, user: User = Depends(current_user), cur=Depends(d
         ever usable inside it, so leaving them would be unreachable dead weight
         that still counts in the store.
       * persistent items are left alone. The user promoted those out of the chat
-        deliberately, and deleting a conversation is not a retraction of that.
+        deliberately, and deleting a conversation is not a retraction of that. One
+        inferred only from the tombstoned items goes back to review.
       * message rows stay, so every surviving item's `source_message_id` still
         resolves and its evidence quote still renders (principle 7).
 
@@ -131,6 +132,7 @@ def delete_chat(chat_id: UUID, user: User = Depends(current_user), cur=Depends(d
     removed = [row["id"] for row in cur.fetchall()]
     for item_id in removed:
         _audit(cur, item_id, "deleted_with_chat", {"chat_id": str(chat_id)})
+        return_unsupported_to_review(cur, item_id, user.id)
 
     # Counted, not assumed: the reply says how many memories outlived the chat, so
     # the confirmation the user sees is the database's answer rather than the UI's.
