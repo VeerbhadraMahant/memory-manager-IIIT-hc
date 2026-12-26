@@ -164,7 +164,7 @@ export function MemoryPanel({
 
           <PrivacyBlocks />
 
-          <ScopePanel report={scope} onChanged={onScopeChanged} />
+          <ScopePanel key={scope?.chat_id} report={scope} onChanged={onScopeChanged} />
 
           <div className="shrink-0 rounded-card border border-outline p-4">
             <h2 className="meta mb-2 flex items-center gap-1.5 text-ink-invert-muted">
@@ -316,17 +316,29 @@ function SinceYouWereAway() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
+    // Stamped with the request's start, so changes made while it runs show next time.
+    const startedAt = new Date().toISOString();
+    const remember = () => {
+      try {
+        localStorage.setItem(LAST_SEEN_KEY, startedAt);
+      } catch {
+        /* storage unavailable: no baseline, show nothing */
+      }
+    };
     let since: string | null = null;
     try {
       since = localStorage.getItem(LAST_SEEN_KEY);
-      localStorage.setItem(LAST_SEEN_KEY, new Date().toISOString());
     } catch {
-      /* storage unavailable: no baseline, show nothing */
+      /* same */
     }
-    if (!since) return;
+    if (!since) {
+      remember();
+      return;
+    }
     api
       .digest(since)
       .then((d) => {
+        remember();
         if (d.entries.length === 0) return;
         setDigest(d);
         announce(`Since you were away: ${d.entries.length} memory changes.`);
