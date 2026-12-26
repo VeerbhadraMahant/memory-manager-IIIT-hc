@@ -283,6 +283,9 @@ function SessionRow({
 
   const commit = async () => {
     const next = draft.trim();
+    // Unchanged or emptied is a cancel, not an error. The server rejects a blank
+    // title too (ChatUpdate), but bothering the user with a 422 for pressing Enter
+    // on an empty box would be the interface blaming them for its own affordance.
     if (!next || next === title) {
       close();
       return;

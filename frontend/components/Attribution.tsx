@@ -98,7 +98,7 @@ export function AttributionChips({
         </span>
         <button
           onClick={() => onHighlight(highlighted ? null : relevance)}
-            className={cn(
+          className={cn(
             "meta min-h-11 rounded-pill px-3 ring-1 transition-colors duration-[var(--motion-micro)]",
             highlighted
               ? "bg-accent-dim text-accent ring-accent/40"
