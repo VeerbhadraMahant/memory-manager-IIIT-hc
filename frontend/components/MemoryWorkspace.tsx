@@ -82,7 +82,7 @@ export function MemoryWorkspace({
   chatId?: string | null;
   sourceMessageId?: string | null;
 }) {
-  const { items, loading } = useMemoryStore();
+  const { items, loading, error } = useMemoryStore();
   const stored = useSyncExternalStore(
     viewStore.subscribe,
     viewStore.get,
@@ -141,6 +141,7 @@ export function MemoryWorkspace({
   return (
     <section
       id="memory-workspace"
+      tabIndex={-1}
       aria-label="Memory"
       className="flex min-h-0 flex-1 flex-col gap-4"
     >
@@ -152,9 +153,15 @@ export function MemoryWorkspace({
               two disagreeing without labels read as a bug rather than as the
               point of session scoping. */}
           <p className="text-body-sm text-ink-invert-muted">
-            <span className="tnum">{items.length}</span>{" "}
-            {items.length === 1 ? "memory" : "memories"} in total, across every
-            session. Both views do everything; pick whichever answers your
+            {/* A failed or unfinished load is not an empty memory, so no count then. */}
+            {items.length > 0 || (!loading && !error) ? (
+              <>
+                <span className="tnum">{items.length}</span>{" "}
+                {items.length === 1 ? "memory" : "memories"} in total, across every
+                session.{" "}
+              </>
+            ) : null}
+            Both views do everything; pick whichever answers your
             question.
           </p>
         </div>
@@ -178,7 +185,11 @@ export function MemoryWorkspace({
             onKeyDown={(e) => {
               if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
                 e.preventDefault();
-                choose(view === "list" ? "graph" : "list");
+                const next = view === "list" ? "graph" : "list";
+                choose(next);
+                e.currentTarget
+                  .querySelectorAll<HTMLElement>('[role="tab"]')
+                  [next === "list" ? 0 : 1]?.focus();
               }
             }}
           >

@@ -66,6 +66,12 @@ export function MemoryActionBar({
     if (editing) textarea.current?.focus();
   }, [editing]);
 
+  // Reset here, not only on Cancel: the text may have changed since this mounted.
+  const openEditor = () => {
+    setDraft(item.content);
+    setEditing(true);
+  };
+
   const run = (fn: () => Promise<unknown>) => async () => {
     setError(null);
     try {
@@ -248,7 +254,7 @@ export function MemoryActionBar({
           )
         )}
 
-        <Button variant={variant} size="sm" disabled={working} onClick={() => setEditing(true)}>
+        <Button variant={variant} size="sm" disabled={working} onClick={openEditor}>
           <Pencil className="size-4" aria-hidden="true" />
           Edit
         </Button>
