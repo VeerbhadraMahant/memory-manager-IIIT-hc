@@ -16,11 +16,12 @@
 //     complete on its own; the highlight in the graph behind the dialog is the
 //     supplementary view (principle 6). If the graph is closed, nothing is lost.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Loader2, Trash2 } from "lucide-react";
 
 import type { CascadePreview, GraphNode, MemoryItem, ProvenanceGraph } from "@/lib/api";
 import { useMemoryActions } from "@/lib/memory-store";
+import { focusMemoryWorkspace } from "@/lib/shell";
 import { RELATION_LABEL, SOURCE } from "@/lib/semantics";
 import { Button } from "@/components/ui/button";
 import {
@@ -86,6 +87,7 @@ function PreviewBody({
   // had been attempted when in fact the delete was.
   const [error, setError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleted = useRef(false);
 
   const itemId = item.id;
   useEffect(() => {
@@ -123,13 +125,28 @@ function PreviewBody({
   const total = dies.length + flagged.length + related.length;
 
   return (
-    <DialogContent accent="danger" aria-describedby="deletion-consequences">
+    <DialogContent
+      accent="danger"
+      aria-describedby="deletion-consequences"
+      // Not dismissable mid-delete: a failure would be reported to a closed dialog.
+      showClose={!deleting}
+      onEscapeKeyDown={(e) => deleting && e.preventDefault()}
+      onInteractOutside={(e) => deleting && e.preventDefault()}
+      onCloseAutoFocus={(e) => {
+        // The button that opened this went with the deleted row.
+        if (!deleted.current) return;
+        e.preventDefault();
+        focusMemoryWorkspace();
+      }}
+    >
       <>
         <DialogHeader>
           <DialogTitle>Delete this memory?</DialogTitle>
           <DialogDescription id="deletion-consequences">
             {loading
               ? "Working out what else this touches…"
+              : error
+                ? "What else this affects could not be checked, so it cannot be deleted yet. Close this and try again."
               : total === 0
                 ? "Nothing else was built on this one. Deleting it affects only itself."
                 : "Deleting this affects " +
@@ -227,11 +244,14 @@ function PreviewBody({
           </Button>
           <Button
             variant="dangerInk"
-            disabled={deleting || loading}
+            disabled={deleting || loading || !!error}
             onClick={async () => {
               setDeleting(true);
+              setDeleteError(null);
               try {
-                onDeleted(await actions.remove(item.id));
+                const removed = await actions.remove(item.id);
+                deleted.current = true;
+                onDeleted(removed);
                 onClose();
               } catch (e) {
                 setDeleteError(e instanceof Error ? e.message : "delete failed");

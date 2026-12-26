@@ -21,6 +21,11 @@ const PANEL_KEY = "nam.memory-panel";
  *  the panel opens over the conversation instead. */
 export const WIDE_QUERY = "(min-width: 1280px)";
 /** ≥1024px is where the session sidebar is permanent rather than a drawer. */
+/** Where keyboard focus goes when the memory row holding it has just been removed.
+ *  Without this it falls to the page body and the user starts again from the top. */
+export const focusMemoryWorkspace = () =>
+  document.getElementById("memory-workspace")?.focus({ preventScroll: true });
+
 export const DESKTOP_QUERY = "(min-width: 1024px)";
 
 // Same construction as MemoryWorkspace's viewStore, for the same reason:
