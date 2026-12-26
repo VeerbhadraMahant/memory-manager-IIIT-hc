@@ -2,7 +2,7 @@
 
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Logo } from "@/components/landing/Logo";
 import { Button } from "@/components/ui/button";
@@ -93,6 +93,8 @@ function GoogleButton({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const callback = useRef(onCredential);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     callback.current = onCredential;
   }, [onCredential]);
@@ -125,9 +127,39 @@ function GoogleButton({
       script.async = true;
       document.head.appendChild(script);
     }
+    const fail = () => {
+      script?.remove();
+      setFailed(true);
+    };
     script.addEventListener("load", render);
-    return () => script?.removeEventListener("load", render);
-  }, [clientId]);
+    script.addEventListener("error", fail);
+    return () => {
+      script?.removeEventListener("load", render);
+      script?.removeEventListener("error", fail);
+    };
+  }, [clientId, attempt]);
 
-  return <div ref={host} aria-label="Sign in with Google" />;
+  return (
+    <>
+      <div ref={host} aria-label="Sign in with Google" />
+      {failed && (
+        <div
+          role="alert"
+          className="rounded-input border border-danger bg-danger-dim px-3 py-2 text-body-sm text-danger-on-bg"
+        >
+          <p className="mb-2">Google sign-in did not load.</p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setFailed(false);
+              setAttempt((n) => n + 1);
+            }}
+          >
+            Try again
+          </Button>
+        </div>
+      )}
+    </>
+  );
 }
