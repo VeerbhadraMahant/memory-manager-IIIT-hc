@@ -344,6 +344,9 @@ class TurnRequest(BaseModel):
     content: str = Field(min_length=1, max_length=MAX_TEXT)
     # P3: excludes this turn from extraction entirely, not from the UI.
     session_ephemeral: bool = False
+    # Store everything extracted from this turn as session-scoped. Enforced where the
+    # rows are written, so the promise does not depend on follow-up calls succeeding.
+    keep_to_session: bool = False
 
     # D32: which chat provider answers this turn. Absent means the server's
     # default; an unknown value falls back rather than failing the turn, and the
@@ -462,6 +465,8 @@ class RegenerateRequest(BaseModel):
     # Answer once with *every* injected memory excluded, without revoking any of them.
     # Unlike revoke this tombstones nothing: it is a comparison, not a decision.
     exclude_all: bool = False
+    # The reply being redone answered a guest turn, so the same sensitivity cap applies.
+    guest: bool = False
 
 
 class RegenerateResponse(BaseModel):

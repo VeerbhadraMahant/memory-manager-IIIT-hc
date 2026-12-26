@@ -255,7 +255,16 @@ function SessionRow({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const renameButton = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!editing && refocus.current) {
+      refocus.current = false;
+      renameButton.current?.focus();
+    }
+  }, [editing]);
 
   useEffect(() => {
     if (editing) input.current?.select();
@@ -263,7 +272,13 @@ function SessionRow({
 
   const begin = () => {
     setDraft(title);
+    setError(null);
     setEditing(true);
+  };
+
+  const close = () => {
+    refocus.current = true;
+    setEditing(false);
   };
 
   const commit = async () => {
@@ -272,13 +287,16 @@ function SessionRow({
     // title too (ChatUpdate), but bothering the user with a 422 for pressing Enter
     // on an empty box would be the interface blaming them for its own affordance.
     if (!next || next === title) {
-      setEditing(false);
+      close();
       return;
     }
     setBusy(true);
+    setError(null);
     try {
       await onRename(chat.id, next);
-      setEditing(false);
+      close();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not rename this chat.");
     } finally {
       setBusy(false);
     }
@@ -307,7 +325,7 @@ function SessionRow({
                 // Stopped here so Escape renames-cancel rather than also closing
                 // the drawer this row sits inside.
                 e.stopPropagation();
-                setEditing(false);
+                close();
               }
             }}
             className="min-w-0 flex-1 rounded-input border border-outline-strong bg-bg px-2 py-1 text-body-sm text-ink-invert"
@@ -324,7 +342,7 @@ function SessionRow({
           </button>
           <button
             type="button"
-            onClick={() => setEditing(false)}
+            onClick={close}
             disabled={busy}
             aria-label="Cancel renaming"
             title="Cancel"
@@ -333,6 +351,11 @@ function SessionRow({
             <X className="size-4" aria-hidden="true" />
           </button>
         </div>
+        {error && (
+          <p role="alert" className="mt-1 text-body-sm text-danger-on-bg">
+            {error}
+          </p>
+        )}
       </li>
     );
   }
@@ -377,6 +400,7 @@ function SessionRow({
       <span className={cn("flex shrink-0 items-center pr-1", collapsed && "lg:hidden")}>
         <button
           type="button"
+          ref={renameButton}
           onClick={begin}
           aria-label={`Rename ${title}`}
           title="Rename"

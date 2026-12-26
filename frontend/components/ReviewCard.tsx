@@ -56,6 +56,7 @@ export function ReviewCard({
 }) {
   const actions = useMemoryActions();
   const [showAuto, setShowAuto] = useState(false);
+  const auto = useGuarded();
   const card = useRef<HTMLElement>(null);
   const announced = useRef(false);
 
@@ -138,11 +139,9 @@ export function ReviewCard({
                     <Button
                       variant="outlineInk"
                       size="sm"
+                      disabled={auto.busy}
                       onClick={() =>
-                        void actions
-                          .reject(it.id)
-                          .then(() => onResolved(it.id))
-                          .catch(() => undefined) // item stays listed, so the user can retry
+                        void auto.go(() => actions.reject(it.id).then(() => onResolved(it.id)))
                       }
                     >
                       Forget this
@@ -150,11 +149,11 @@ export function ReviewCard({
                     <Button
                       variant="outlineInk"
                       size="sm"
+                      disabled={auto.busy}
                       onClick={() =>
-                        void actions
-                          .rescope(it.id, "session")
-                          .then(() => onResolved(it.id))
-                          .catch(() => undefined)
+                        void auto.go(() =>
+                          actions.rescope(it.id, "session").then(() => onResolved(it.id)),
+                        )
                       }
                     >
                       Only this chat
@@ -163,6 +162,11 @@ export function ReviewCard({
                 </li>
               ))}
             </ul>
+          )}
+          {auto.error && (
+            <p role="alert" className="mb-2 text-body-sm text-danger-ink">
+              That did not go through: {auto.error}
+            </p>
           )}
         </div>
       )}
@@ -232,11 +236,19 @@ function PendingItem({
     (b) => [b, blockLabel(b)] as const,
   );
 
-  // In the queue, choosing a scope is also the decision to keep: rescoping alone
-  // leaves the item pending, and the queue would bring it straight back.
+  // Reset here, not only on Cancel: the status chip may have changed the item since this
+  // mounted, and saving the old value would undo that correction.
+  const openEditor = () => {
+    setDraft(item.content);
+    setStatus(item.status);
+    setEditing(true);
+  };
+
+  // Choosing a scope is also the decision to keep: rescoping alone leaves the
+  // item pending, although the card is dismissed.
   const scopeAndResolve = async (scope: "session" | "persistent") => {
     await actions.rescope(item.id, scope);
-    if (queue) await actions.accept(item.id);
+    await actions.accept(item.id);
   };
 
   const onQueueKey = (e: React.KeyboardEvent<HTMLLIElement>) => {
@@ -251,7 +263,7 @@ function PendingItem({
     else if (e.key === "ArrowUp" || e.key === "ArrowLeft") go(() => queue.onNavigate(-1));
     else if (k === "k") go(() => void run(() => actions.accept(item.id)));
     else if (k === "d") go(() => void run(() => actions.reject(item.id)));
-    else if (k === "e") go(() => setEditing(true));
+    else if (k === "e") go(openEditor);
     else if (k === "t" && item.scope !== "session")
       go(() => void run(() => scopeAndResolve("session")));
   };
@@ -426,7 +438,7 @@ function PendingItem({
             <Button
               variant="outlineInk"
               disabled={busy}
-              onClick={() => setEditing(true)}
+              onClick={openEditor}
             >
               <Pencil className="size-4" aria-hidden="true" />
               Edit

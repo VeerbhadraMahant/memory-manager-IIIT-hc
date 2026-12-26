@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, ShieldOff } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { api, type Block, type FlowDestination } from "@/lib/api";
 import { blockLabel } from "@/lib/semantics";
 import { cn } from "@/lib/utils";
@@ -37,9 +38,13 @@ export function PrivacyBlocks() {
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const load = useCallback(() => {
-    api.blocks().then(setBlocks).catch(() => {});
+    api
+      .blocks()
+      .then(setBlocks)
+      .catch(() => setLoadFailed(true));
   }, []);
 
   useEffect(load, [load]);
@@ -81,6 +86,27 @@ export function PrivacyBlocks() {
       setBusy(null);
     }
   };
+
+  if (loadFailed) {
+    return (
+      <section className="shrink-0 rounded-card border border-outline bg-raised p-4">
+        <h2 className="text-body-sm font-semibold">What the model may see</h2>
+        <p role="alert" className="mt-1 mb-2 text-body-sm text-danger-on-bg">
+          Could not load the privacy controls.
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setLoadFailed(false);
+            load();
+          }}
+        >
+          Try again
+        </Button>
+      </section>
+    );
+  }
 
   if (blocks.length === 0) return null;
   const privateCount = blocks.filter((b) => b.private).length;
@@ -124,7 +150,7 @@ export function PrivacyBlocks() {
               <input
                 type="checkbox"
                 checked={b.private}
-                disabled={b.is_fallback || busy === b.name}
+                disabled={b.is_fallback || busy !== null}
                 onChange={() => void toggle(b)}
                 className="size-4 shrink-0 accent-[color:var(--danger)]"
               />
@@ -140,7 +166,7 @@ export function PrivacyBlocks() {
             </label>
             <fieldset
               className="ml-8 mt-0.5 flex flex-wrap gap-x-4 gap-y-0.5 pb-1"
-              disabled={busy?.startsWith(`${b.name}:`)}
+              disabled={busy !== null}
             >
               <legend className="sr-only">
                 Where {blockLabel(b.name)} may be used

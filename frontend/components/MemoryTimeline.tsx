@@ -402,7 +402,9 @@ export function MemoryTimeline({
                   : `${stored.length + pending.length} found`
                 : extractionRunning
                   ? "reading the turn…"
-                  : undefined
+                  : extraction
+                    ? "not finished yet; anything found will appear in the memory list"
+                    : undefined
         }
       />
 

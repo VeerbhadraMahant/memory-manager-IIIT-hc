@@ -117,7 +117,7 @@ export function MemoryProvider({ children }: { children: React.ReactNode }) {
   const refresh = useCallback(async () => {
     try {
       const [list, g, props] = await Promise.all([
-        api.items({ limit: "200" }),
+        api.allItems(),
         // The graph is fetched alongside the list, not on view switch: toggling
         // between coequal views must not cost a round trip, or one of them
         // starts feeling like the secondary one.

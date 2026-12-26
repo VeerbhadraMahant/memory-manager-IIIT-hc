@@ -554,6 +554,14 @@ def resolve_provider(provider: str | None) -> str:
 _FAILOVER_ORDER = ("groq", "openrouter", "gemini")
 
 
+def _require_reply(result: tuple[str, str, str, str]) -> tuple[str, str, str, str]:
+    """A model that spent its whole budget thinking answers with nothing. That is a failure."""
+    if not result[0].strip():
+        raise LLMError(f"{result[1]} returned an empty reply")
+    return result
+
+
+
 def chat_response(
     history: list[dict],
     memory_items: list[dict],
@@ -569,7 +577,7 @@ def chat_response(
     """
     chosen = resolve_provider(provider)
     try:
-        return _chat_once(history, memory_items, chosen)
+        return _require_reply(_chat_once(history, memory_items, chosen))
     except (LLMError, httpx.HTTPError) as first:
         if not failover:
             raise
@@ -579,7 +587,7 @@ def chat_response(
                 continue
             log.warning("chat provider %s failed (%s); trying %s", chosen, type(first).__name__, alt)
             try:
-                return _chat_once(history, memory_items, alt)
+                return _require_reply(_chat_once(history, memory_items, alt))
             except (LLMError, httpx.HTTPError):
                 continue
         raise first

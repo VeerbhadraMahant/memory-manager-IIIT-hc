@@ -291,7 +291,7 @@ def test_no_db_connection_is_held_during_the_llm_call(client, monkeypatch):
 
     checked_out = {}
 
-    def slow_chat(history, memory, provider=None):
+    def slow_chat(history, memory, provider=None, **_):
         st = pool.get_stats()
         checked_out["n"] = st["pool_size"] - st["pool_available"]
         return "r", "openrouter", "m", ""

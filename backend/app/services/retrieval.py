@@ -38,6 +38,12 @@ TOP_K = 8
 # rather than injected.
 TRACE_K = 14
 
+# Rows fetched before the withholding rules run in Python. With only TRACE_K, a private
+# block's closest matches used up every slot and hid the memories that were allowed.
+# shortcut: only the 200 closest are ranked, move the rules into SQL if a user can have
+# more than that withheld within MAX_DISTANCE of one query.
+RANK_LIMIT = 200
+
 # Exact search over the caller's own rows, deliberately not the HNSW index.
 #
 # `where user_id = ...` on an `order by embedding <=> q limit k` query lets the planner
@@ -249,12 +255,16 @@ def retrieve_traced(
         return [], trace
 
     cur.execute(
-        RETRIEVE_SQL, (user_id, chat_id, str(vec), settings.stale_after_days, TRACE_K)
+        RETRIEVE_SQL, (user_id, chat_id, str(vec), settings.stale_after_days, RANK_LIMIT)
     )
     ranked = cur.fetchall()
 
     kept: list[dict] = []
     for row in ranked:
+        if len(trace.considered) >= TRACE_K and (
+            len(kept) >= TOP_K or row["distance"] > MAX_DISTANCE
+        ):
+            break
         item_id = str(row["id"])
         verdict = row_verdict(
             row, destination=destination, max_sensitivity=max_sensitivity,

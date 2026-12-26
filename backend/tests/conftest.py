@@ -34,7 +34,7 @@ SUPABASE_SECRET = "unit-test-supabase-jwt-secret-0123456789"
 os.environ["SUPABASE_JWT_SECRET"] = SUPABASE_SECRET
 os.environ["RATE_LIMIT_LLM_PER_MINUTE"] = "1000"
 os.environ["RATE_LIMIT_PER_MINUTE"] = "100000"
-os.environ.pop("AUTH_REQUIRED", None)
+os.environ["AUTH_REQUIRED"] = "false"
 
 import psycopg  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -117,7 +117,7 @@ def llm_calls(monkeypatch):
         rec.embeds.extend(texts)
         return [fake_vector(t) for t in texts]
 
-    def chat_response(history, memory_items, provider=None):
+    def chat_response(history, memory_items, provider=None, *, failover=False):
         if rec.fail_chat:
             raise RuntimeError("boom sk-or-" "v1-testkeytestkeytestkey1234")
         rec.chats.append((history, memory_items))

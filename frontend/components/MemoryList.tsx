@@ -29,6 +29,7 @@ import {
   type Sensitivity,
 } from "@/lib/api";
 import { useMemoryActions, useMemoryStore } from "@/lib/memory-store";
+import { focusMemoryWorkspace } from "@/lib/shell";
 import {
   SCOPES,
   SENSITIVITIES,
@@ -78,11 +79,12 @@ export function MemoryList({
   onSelect: (id: string | null) => void;
   onRequestDelete: (item: MemoryItem) => void;
 }) {
-  const { items, blocks, loading, error, announce } = useMemoryStore();
+  const { items, blocks, loading, error, refresh, announce } = useMemoryStore();
   const actions = useMemoryActions();
   const [filters, setFilters] = useState<Filters>(EMPTY);
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
   const [queueMode, setQueueMode] = useState(false);
 
   // Keeps typing responsive on a long list without debouncing by hand, and
@@ -130,16 +132,26 @@ export function MemoryList({
   /** Bulk actions run sequentially rather than with Promise.all: each one is an
    *  announced state change, and firing twenty at once produces twenty
    *  overlapping aria-live messages that say nothing. */
-  const bulk = async (fn: (id: string) => Promise<unknown>) => {
+  const bulk = async (targets: MemoryItem[], fn: (id: string) => Promise<unknown>) => {
     setBulkBusy(true);
-    try {
-      for (const id of selection) await fn(id);
-      setSelection(new Set());
-    } catch {
-      // Leave the selection in place so the user can retry what did not go through.
-    } finally {
-      setBulkBusy(false);
+    setBulkError(null);
+    let failed = 0;
+    for (const { id } of targets) {
+      try {
+        await fn(id);
+        // Dropped one by one, so a retry repeats only what did not go through.
+        setSelection((s) => new Set([...s].filter((x) => x !== id)));
+      } catch {
+        failed += 1;
+      }
     }
+    setBulkBusy(false);
+    if (failed)
+      setBulkError(
+        `${targets.length - failed} of ${targets.length} went through. The other ${failed} did not change and ${failed === 1 ? "is" : "are"} still selected.`,
+      );
+    // The bulk bar went with the selection. After a failure it is still there, focus too.
+    else focusMemoryWorkspace();
   };
 
   const pendingItems = useMemo(
@@ -147,9 +159,10 @@ export function MemoryList({
     [items],
   );
 
-  const selectedPending = [...selection].filter(
-    (id) => items.find((i) => i.id === id)?.review_state === "pending",
-  );
+  // Only rows on screen: a filter must not leave hidden memories in a bulk discard.
+  const selected = shown.filter((i) => selection.has(i.id));
+  const selectedPending = selected.filter((i) => i.review_state === "pending");
+  const unavailable = items.length === 0 && (loading || !!error);
 
   return (
     <section aria-label="All memory" className="flex min-h-0 flex-1 flex-col gap-4">
@@ -239,7 +252,9 @@ export function MemoryList({
         <p aria-live="polite" className="meta mt-3 tnum text-ink-invert-muted">
           {loading
             ? "loading…"
-            : `${shown.length} of ${items.length} ${items.length === 1 ? "memory" : "memories"}`}
+            : unavailable
+              ? "not loaded"
+              : `${shown.length} of ${items.length} ${items.length === 1 ? "memory" : "memories"}`}
         </p>
       </div>
 
@@ -266,21 +281,21 @@ export function MemoryList({
       {queueMode && <ReviewQueue pending={pendingItems} />}
 
       {/* ----------------------------------------------------- bulk actions */}
-      {!queueMode && selection.size > 0 && (
+      {!queueMode && selected.length > 0 && (
         <div
           role="group"
           aria-label="Actions for selected memories"
           className="flex flex-wrap items-center gap-2 rounded-card border border-accent/40 bg-accent-dim p-3"
         >
           <span className="meta tnum text-accent">
-            {selection.size} selected
+            {selected.length} selected
           </span>
           {selectedPending.length > 0 && (
             <Button
               variant="primary"
               size="sm"
               disabled={bulkBusy}
-              onClick={() => void bulk(actions.accept)}
+              onClick={() => void bulk(selectedPending, actions.accept)}
             >
               <CheckCheck className="size-4" aria-hidden="true" />
               Keep {selectedPending.length}
@@ -290,7 +305,7 @@ export function MemoryList({
             variant="outline"
             size="sm"
             disabled={bulkBusy}
-            onClick={() => void bulk((id) => actions.rescope(id, "session"))}
+            onClick={() => void bulk(selected, (id) => actions.rescope(id, "session"))}
           >
             Only this chat
           </Button>
@@ -298,7 +313,7 @@ export function MemoryList({
             variant="outline"
             size="sm"
             disabled={bulkBusy}
-            onClick={() => void bulk(actions.confirm)}
+            onClick={() => void bulk(selected, actions.confirm)}
           >
             Still true
           </Button>
@@ -306,7 +321,7 @@ export function MemoryList({
             variant="danger"
             size="sm"
             disabled={bulkBusy}
-            onClick={() => void bulk(actions.reject)}
+            onClick={() => void bulk(selected, actions.reject)}
           >
             Discard
           </Button>
@@ -321,14 +336,23 @@ export function MemoryList({
         </div>
       )}
 
-      {error && (
+      {bulkError && (
         <p role="alert" className="rounded-card border border-danger bg-danger-dim p-3 text-body-sm text-danger-on-bg">
-          {error}
+          {bulkError}
         </p>
       )}
 
+      {error && (
+        <div role="alert" className="rounded-card border border-danger bg-danger-dim p-3 text-body-sm text-danger-on-bg">
+          <p>Could not load memory: {error}</p>
+          <Button variant="outline" size="sm" className="mt-2" onClick={() => void refresh()}>
+            Try again
+          </Button>
+        </div>
+      )}
+
       {/* ------------------------------------------------------------ rows */}
-      {queueMode ? null : shown.length === 0 ? (
+      {queueMode || unavailable ? null : shown.length === 0 ? (
         <div className="rounded-card border border-dashed border-outline-strong p-8 text-center">
           <p className="text-body-md text-ink-invert">
             {items.length === 0
@@ -353,7 +377,12 @@ export function MemoryList({
               key={item.id}
               item={item}
               open={item.id === selectedId}
-              onOpenChange={(open) => onSelect(open ? item.id : null)}
+              onOpenChange={(open) => {
+                // Opening a row closes the last one, whose own toggle event arrives
+                // after and must not clear the selection that replaced it.
+                if (open) onSelect(item.id);
+                else if (item.id === selectedId) onSelect(null);
+              }}
               checked={selection.has(item.id)}
               onCheck={() => toggle(item.id)}
               onRequestDelete={onRequestDelete}
