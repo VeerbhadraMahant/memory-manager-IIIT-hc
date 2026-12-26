@@ -35,7 +35,7 @@ const BEATS = [
   {
     icon: BadgeCheck,
     title: "High-stakes draft",
-    body: "Tick High-stakes draft below, then every memory-derived claim gets checked.",
+    body: "Turn on Specialised workspace below, then every memory-derived claim gets checked.",
     prompt:
       "Write me a two-sentence conference bio, based on what you know about my work.",
   },

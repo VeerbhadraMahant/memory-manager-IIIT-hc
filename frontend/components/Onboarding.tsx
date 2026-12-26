@@ -32,7 +32,7 @@
 // "undecided" is not a mode the app can honestly run in. Both choices are always
 // one click away, so this is a required decision, not a trap.
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Brain,
@@ -76,7 +76,7 @@ const MECHANISMS = [
     Icon: EyeOff,
     title: "Off the record",
     body:
-      "Tick this on a message and nothing is extracted from it at all — the extraction step returns before the model ever sees it.",
+      "Turn on Short-term memory and nothing is extracted from your messages at all — the extraction step returns before the model ever sees it.",
   },
 ] as const;
 
@@ -213,6 +213,10 @@ function StepConsent({
   onBack: () => void;
   onDecide: (accepted: boolean) => void;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
   // The gate on "Turn memory on" only. Declining never requires an
   // acknowledgement — making someone tick a box to opt *out* would be a dark
   // pattern, and the safe choice must always be the cheap one.
@@ -221,7 +225,9 @@ function StepConsent({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Do you want this on?</DialogTitle>
+        <DialogTitle ref={heading} tabIndex={-1}>
+          Do you want this on?
+        </DialogTitle>
         <DialogDescription>
           Either way you can change it later from the memory panel, and either way
           you keep the review step for anything that does get remembered.

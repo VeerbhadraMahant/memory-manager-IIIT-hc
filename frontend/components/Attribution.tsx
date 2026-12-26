@@ -98,8 +98,7 @@ export function AttributionChips({
         </span>
         <button
           onClick={() => onHighlight(highlighted ? null : relevance)}
-          aria-pressed={highlighted}
-          className={cn(
+            className={cn(
             "meta min-h-11 rounded-pill px-3 ring-1 transition-colors duration-[var(--motion-micro)]",
             highlighted
               ? "bg-accent-dim text-accent ring-accent/40"
@@ -168,6 +167,7 @@ export function AttributionChips({
                 disabled={regenerating}
                 className="ml-auto"
                 onClick={() => onRevoke(m.id)}
+                aria-label={`Drop this and answer again: ${m.content}`}
               >
                 <Undo2 className="size-4" aria-hidden="true" />
                 Drop this and answer again
