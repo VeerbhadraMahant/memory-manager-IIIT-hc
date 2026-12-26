@@ -54,7 +54,7 @@ import {
   useMediaQuery,
   useMemoryPanel,
 } from "@/lib/shell";
-import { scanForPii, worstTier, type PiiCategory, type PiiFinding } from "@/lib/pii";
+import { scanForTurn, worstTier, type PiiCategory, type PiiFinding } from "@/lib/pii";
 import { cn } from "@/lib/utils";
 import {
   api,
@@ -76,6 +76,8 @@ interface Turn {
   id: string;
   userText: string;
   ephemeral: boolean;
+  // Asked as a guest: redoing the reply has to keep the same low-sensitivity cap.
+  guest: boolean;
   reply: string | null;
   used: TurnResponse["used_memories"];
   extraction: CandidatesResponse | null;
@@ -100,8 +102,7 @@ interface Turn {
   comparing: boolean;
   draft: VerifiedDraftT | null;
   // §4.3 tier 2: the user asked for this turn's memories to stay in the session.
-  // Applied after extraction resolves, because the items do not exist until then.
-  sessionOnlyIntent: boolean;
+  // The server does the scoping as it stores them; this is how many it reported.
   sessionOnlyApplied: number | null;
 }
 
@@ -111,9 +112,9 @@ const emptyTurn = (): Omit<Turn, "id" | "userText" | "ephemeral" | "fromHistory"
   extraction: null,
   extractionRunning: false,
   error: null,
-  // Null until the response names the model; historical turns keep it null because
-  // the DB does not record which model wrote a stored message, and guessing from
-  // the current selection would relabel the past every time the user switches.
+  guest: false,
+  // Null until the response names the model. Historical turns take it from the stored
+  // message; rows older than that column stay unlabelled rather than guessed at.
   model: null,
   provider: null,
   assistantMessageId: null,
@@ -124,7 +125,6 @@ const emptyTurn = (): Omit<Turn, "id" | "userText" | "ephemeral" | "fromHistory"
   withoutMemory: null,
   comparing: false,
   draft: null,
-  sessionOnlyIntent: false,
   sessionOnlyApplied: null,
 });
 
@@ -143,6 +143,8 @@ function toTurns(messages: Message[]): Turn[] {
     } else if (m.role === "assistant" && turns.length > 0) {
       turns[turns.length - 1].reply = m.content;
       turns[turns.length - 1].assistantMessageId = m.id;
+      turns[turns.length - 1].provider = m.provider;
+      turns[turns.length - 1].model = m.model;
     }
   }
   return turns;
@@ -243,10 +245,24 @@ function Workbench() {
     return null;
   }, [turns]);
 
+  // The chat on screen now, readable from callbacks that started under another one. A
+  // slow response for the previous chat must not land under this one's header.
+  const currentChat = useRef<string | null>(null);
+  const showChat = useCallback((id: string) => {
+    currentChat.current = id;
+    setChatId(id);
+  }, []);
+
   const refreshSidebar = useCallback(
     (id: string | null) => {
       void refresh();
-      if (id) api.scopeReport(id).then(setScope).catch(() => {});
+      if (id)
+        api
+          .scopeReport(id)
+          .then((r) => {
+            if (currentChat.current === id) setScope(r);
+          })
+          .catch(() => {});
     },
     [refresh],
   );
@@ -260,14 +276,16 @@ function Workbench() {
         const chat = existing[0] ?? (await api.createChat("Session 1"));
         const list = existing.length ? existing : [chat];
         setChats(list);
-        setChatId(chat.id);
-        setTurns(toTurns(await api.messages(chat.id)));
+        showChat(chat.id);
+        const messages = await api.messages(chat.id);
+        if (currentChat.current !== chat.id) return;
+        setTurns(toTurns(messages));
         refreshSidebar(chat.id);
       } catch (e) {
         setFatal(e instanceof Error ? e.message : "failed to reach the backend");
       }
     })();
-  }, [refreshSidebar]);
+  }, [refreshSidebar, showChat]);
 
   // Identity for the sidebar footer. Non-fatal on failure: the app is usable
   // without knowing who you are, and the entry falls back to "Profile".
@@ -299,7 +317,7 @@ function Workbench() {
   // still regex over the whole buffer on each change.
   const deferredInput = useDeferredValue(input);
   const findings = useMemo(
-    () => (ephemeral ? [] : scanForPii(deferredInput, dismissed)),
+    () => scanForTurn(deferredInput, ephemeral, dismissed),
     [deferredInput, dismissed, ephemeral],
   );
   const tier = worstTier(findings);
@@ -310,15 +328,18 @@ function Workbench() {
   const switchTo = async (id: string) => {
     // Picking a session is the drawer's only job, so it stands down afterwards.
     setDrawerOpen(false);
-    setChatId(id);
+    showChat(id);
     setTurns([]);
     setScope(null);
     setRelevance(null);
     try {
-      setTurns(toTurns(await api.messages(id)));
+      const messages = await api.messages(id);
+      if (currentChat.current !== id) return;
+      setTurns(toTurns(messages));
+      setFatal(null);
       refreshSidebar(id);
     } catch (e) {
-      setFatal(e instanceof Error ? e.message : "failed to load session");
+      if (currentChat.current === id) setFatal(e instanceof Error ? e.message : "failed to load session");
     }
   };
 
@@ -328,8 +349,9 @@ function Workbench() {
     try {
       const chat = await api.createChat(`Session ${chats.length + 1}`);
       setChats((cs) => [chat, ...cs]);
-      setChatId(chat.id);
+      showChat(chat.id);
       setTurns([]);
+      setFatal(null);
       setRelevance(null);
       refreshSidebar(chat.id);
     } catch (e) {
@@ -364,27 +386,20 @@ function Workbench() {
   };
 
   const pollCandidates = useCallback(
-    async (turnId: string, chat: string, messageId: string, sessionOnlyIntent: boolean) => {
+    async (turnId: string, chat: string, messageId: string, keptToSession: boolean) => {
       for (let i = 0; i < 45; i++) {
         await new Promise((r) => setTimeout(r, 1500));
         try {
           const res = await api.candidates(chat, messageId);
           if (res.status === "done" || res.status === "failed") {
-            patchTurn(turnId, { extraction: res, extractionRunning: false });
-
-            // §4.3 tier 2, the storage-layer half: sensitive-but-legitimate
-            // content sends freely, and the scoping happens to the *items*, once
-            // they exist. This is why the strip does not block the send.
-            if (sessionOnlyIntent && res.status === "done") {
-              const all = [...res.candidates, ...res.auto_accepted].filter(
-                (it) => it.scope !== "session",
-              );
-              await Promise.all(
-                all.map((it) => api.rescope(it.id, "session").catch(() => null)),
-              );
-              patchTurn(turnId, { sessionOnlyApplied: all.length });
-            }
-
+            patchTurn(turnId, {
+              extraction: res,
+              extractionRunning: false,
+              // Counted from what was stored, not from what was asked for.
+              sessionOnlyApplied: keptToSession
+                ? [...res.candidates, ...res.auto_accepted].filter((it) => it.scope === "session").length
+                : null,
+            });
             refreshSidebar(chat);
             return;
           }
@@ -392,7 +407,11 @@ function Workbench() {
           /* transient failure should not kill the indicator */
         }
       }
-      patchTurn(turnId, { extractionRunning: false });
+      // Gave up asking, which is not the same as nothing found: the timeline says so.
+      patchTurn(turnId, {
+        extraction: { status: "pending", error: null, candidates: [], auto_accepted: [] },
+        extractionRunning: false,
+      });
     },
     [refreshSidebar],
   );
@@ -415,7 +434,7 @@ function Workbench() {
         ephemeral: wasEphemeral,
         fromHistory: false,
         ...emptyTurn(),
-        sessionOnlyIntent: keepToSession,
+        guest: wasGuest,
       },
     ]);
     setInput("");
@@ -437,6 +456,7 @@ function Workbench() {
           wasEphemeral,
           provider ?? undefined,
           wasGuest,
+          keepToSession,
         );
         patchTurn(turnId, {
           reply: res.assistant_message.content,
@@ -469,8 +489,13 @@ function Workbench() {
     // §4.3: hard interruption only for the irreversible tier. Everything else
     // goes straight out — friction proportional to irreversibility, not to
     // sensitivity (principle 3).
-    if (tier === "irreversible") {
-      setGate({ text, findings });
+    //
+    // Scanned again here, on exactly the text that will be sent. The live findings lag
+    // the input and index the untrimmed string, so redacting with them cut the wrong
+    // characters and left the card number in.
+    const found = scanForTurn(text, ephemeral, dismissed);
+    if (worstTier(found) === "irreversible") {
+      setGate({ text, findings: found });
       return;
     }
     void dispatch(text, sessionOnly);
@@ -480,7 +505,7 @@ function Workbench() {
     if (!chatId || !turn.assistantMessageId) return;
     patchTurn(turn.id, { regenerating: true });
     try {
-      const r = await api.regenerate(chatId, turn.assistantMessageId, [itemId]);
+      const r = await api.regenerate(chatId, turn.assistantMessageId, [itemId], false, turn.guest);
       patchTurn(turn.id, {
         previousReply: r.previous,
         reply: r.regenerated,
